@@ -65,7 +65,8 @@
  {
   "severity": "warn",
   "code": "units-failed",
-  "message": "failed systemd units: slurmd.service"
+  "message": "failed systemd units: slurmd.service",
+  "subject": "slurmd.service"
  },
  {
   "severity": "warn",

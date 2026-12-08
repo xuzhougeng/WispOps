@@ -591,6 +591,14 @@ fn listed(items: &[String], more: bool) -> String {
     format!("{}{}", items.join(", "), if more { " …" } else { "" })
 }
 
+/// A unit's template as systemd names it (`getty@tty1.service` → `getty@.service`), or the unit itself.
+fn unit_template(unit: &str) -> String {
+    match unit.split_once('@') {
+        Some((name, instance)) => format!("{name}@{}", instance.rfind('.').map_or("", |dot| &instance[dot..])),
+        None => unit.to_string(),
+    }
+}
+
 /// Turn an inspection into findings, comparing against the previous one when present. `history`
 /// (successful inspections, oldest first; empty when there is none) and `at` feed the disk-full
 /// forecast, and the history says which listeners and login sources are new.
@@ -656,8 +664,18 @@ pub fn evaluate(report: &HostInspection, t: &Thresholds, previous: Option<&Inspe
             add(Severity::Warn, "load-high", detail, None);
         }
     }
-    if !report.failed_units.is_empty() {
-        add(Severity::Warn, "units-failed", format!("failed systemd units: {}", report.failed_units.join(", ")), None);
+    // One finding per failed unit, instances of one template together, so a known failure can be
+    // muted on its own without hiding the next unit that fails.
+    let mut failed: Vec<(String, Vec<&str>)> = Vec::new();
+    for unit in &report.failed_units {
+        let subject = unit_template(unit);
+        match failed.iter_mut().find(|(known, _)| *known == subject) {
+            Some((_, units)) => units.push(unit),
+            None => failed.push((subject, vec![unit])),
+        }
+    }
+    for (subject, units) in &failed {
+        add(Severity::Warn, "units-failed", format!("failed systemd units: {}", units.join(", ")), Some(subject));
     }
     if report.zombies.unwrap_or(0.0) >= t.zombie_warn {
         add(Severity::Warn, "zombies", format!("{} zombie processes", report.zombies.map_or_else(|| "undefined".to_string(), n)), None);
@@ -818,6 +836,20 @@ mod tests {
         let findings = sort_findings(&evaluate(&report, &thresholds, history.last(), &refs, now()));
         assert_golden(&findings, include_str!("testdata/inspect.findings.json"));
         assert_golden(&metrics_of(&report, now()), include_str!("testdata/inspect.metrics.json"));
+    }
+
+    #[test]
+    fn each_failed_unit_is_its_own_finding_with_template_instances_together() {
+        let mut report = parse_inspection(INSPECT);
+        report.failed_units = ["dnf-makecache.service", "systemd-coredump@1-2-0.service", "nginx.service", "systemd-coredump@3-4-0.service", "getty@tty1.service"].map(String::from).to_vec();
+        let failed: Vec<(Option<String>, String)> = evaluate(&report, &Thresholds::default(), None, &[], now()).into_iter().filter(|f| f.code == "units-failed").map(|f| (f.subject, f.message)).collect();
+        let expected = [
+            ("dnf-makecache.service", "dnf-makecache.service"),
+            ("systemd-coredump@.service", "systemd-coredump@1-2-0.service, systemd-coredump@3-4-0.service"),
+            ("nginx.service", "nginx.service"),
+            ("getty@.service", "getty@tty1.service"),
+        ];
+        assert_eq!(failed, expected.map(|(subject, units)| (Some(subject.to_string()), format!("failed systemd units: {units}"))));
     }
 
     #[test]

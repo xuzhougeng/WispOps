@@ -82,6 +82,13 @@ impl Workspace {
             Cmd::SetPolicy(capability, value) => {
                 if let Some(Modal::Policy(form)) = self.modal.as_mut() && let Some(slot) = form.values.iter_mut().find(|(key, _)| *key == capability) { slot.1 = value.to_string() }
             }
+            Cmd::MuteFinding(host, code, subject, on) => match self.fleet.set_mute(&host, &code, subject.as_deref(), on) {
+                Ok(()) => {
+                    self.reload(cx);
+                    self.say(if on { t("已忽略这项问题，它不再影响服务器状态和通知") } else { t("已恢复提醒") }, cx);
+                }
+                Err(error) => self.say(error, cx),
+            },
             Cmd::BindCredential(name, sudo) => {
                 let Some(host) = self.view.hosts.iter().find(|host| host.name == name) else { return };
                 let picked = if sudo { host.sudo_secret.clone() } else { host.login_secret.clone() };
@@ -577,7 +584,12 @@ impl Workspace {
                     .text_size(text_px(12.))
                     .line_height(text_px(18.))
                     .child(div().flex().items_center().gap(px(8.)).child(ui::status_chip(&run.state, t(state_label(&run.state)))).child(div().text_color(Theme::text_tertiary()).child(time::short_time(&run.at)))).children(run.metrics_line().map(|line| div().text_color(Theme::text_secondary()).child(line)))
-                    .children(problems.into_iter().map(|finding| div().flex().items_start().gap(px(6.)).child(div().flex_none().mt(px(6.)).size(px(6.)).rounded_full().bg(state_color(&finding.severity))).child(div().flex_1().min_w_0().text_color(if finding.muted { Theme::text_tertiary() } else { Theme::text() }).child(finding.words()))))
+                    .children(problems.into_iter().enumerate().map(|(at, finding)| {
+                        // A known problem can be put aside here; it stays in the history and the model still sees it.
+                        let (label, tip) = if finding.muted { (t("恢复"), t("恢复这项问题的提醒")) } else { (t("忽略"), t("忽略这项问题：不再影响服务器状态和通知，直到恢复")) };
+                        let toggle = ui::ghost_button(("mute-finding", at), None, Some(label.into())).h(text_px(20.)).px(px(6.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).tooltip(ui::tip(tip)).on_click(self.on(Cmd::MuteFinding(name.clone(), finding.code.clone(), finding.subject.clone(), !finding.muted), cx));
+                        div().flex().items_start().gap(px(6.)).child(div().flex_none().mt(px(6.)).size(px(6.)).rounded_full().bg(state_color(&finding.severity))).child(div().flex_1().min_w_0().text_color(if finding.muted { Theme::text_tertiary() } else { Theme::text() }).child(finding.words())).child(toggle)
+                    }))
                     .into_any_element()
             }
         };

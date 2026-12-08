@@ -813,5 +813,11 @@
  "Enter 排队，当前回答结束后发送 · Esc 停止": "Enter queues it until the current answer ends · Esc stops",
  "发送下一条": "Send next",
  "放回输入框修改": "Back to the box to change",
- "移出队列": "Remove from the queue"
+ "移出队列": "Remove from the queue",
+ "忽略": "Mute",
+ "恢复": "Unmute",
+ "恢复这项问题的提醒": "Bring this problem back into the server's state and alerts",
+ "忽略这项问题：不再影响服务器状态和通知，直到恢复": "Mute this problem: it no longer colors the server or raises alerts until unmuted",
+ "已忽略这项问题，它不再影响服务器状态和通知": "Muted: this problem no longer colors the server or raises alerts",
+ "已恢复提醒": "Unmuted"
 }

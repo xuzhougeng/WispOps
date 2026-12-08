@@ -173,6 +173,8 @@ pub enum Cmd {
     /// Cycle a capability's permission in the policy dialog: capability, value.
     SetPolicy(&'static str, &'static str),
     BindCredential(String, bool),
+    /// Mute a finding on a server (host, code, subject) or, with `false`, lift the mute covering it.
+    MuteFinding(String, String, Option<String>, bool),
     PickCredential(String),
     /// In the bind dialog: write a new credential, stored and linked by 保存.
     BindNewCredential,
@@ -788,7 +790,7 @@ impl Workspace {
                 self.modal = None;
                 self.run_confirmed(*cmd, window, cx);
             }
-            cmd @ (Cmd::SelectHost(_) | Cmd::AddHost | Cmd::EditHost(_) | Cmd::RemoveHost(_) | Cmd::ImportSshConfig | Cmd::ToggleImport(_) | Cmd::ToggleImportAll(_) | Cmd::ProbeHost(_) | Cmd::InspectHosts(_) | Cmd::UnblockHost(_) | Cmd::EditPolicy(_) | Cmd::SetPolicy(..) | Cmd::BindCredential(..) | Cmd::PickCredential(_) | Cmd::BindNewCredential | Cmd::TestCredential | Cmd::HostLogin(_) | Cmd::HostPick(_) | Cmd::HostSudoToo | Cmd::HostSearchChanged) => self.run_servers(cmd, window, cx),
+            cmd @ (Cmd::SelectHost(_) | Cmd::AddHost | Cmd::EditHost(_) | Cmd::RemoveHost(_) | Cmd::ImportSshConfig | Cmd::ToggleImport(_) | Cmd::ToggleImportAll(_) | Cmd::ProbeHost(_) | Cmd::InspectHosts(_) | Cmd::UnblockHost(_) | Cmd::EditPolicy(_) | Cmd::SetPolicy(..) | Cmd::BindCredential(..) | Cmd::MuteFinding(..) | Cmd::PickCredential(_) | Cmd::BindNewCredential | Cmd::TestCredential | Cmd::HostLogin(_) | Cmd::HostPick(_) | Cmd::HostSudoToo | Cmd::HostSearchChanged) => self.run_servers(cmd, window, cx),
             cmd @ (Cmd::OpenTerminal(_) | Cmd::ToggleTerminal | Cmd::TerminalTab(_) | Cmd::CloseTerminal(_)) => self.run_terminal(cmd, window, cx),
             cmd @ (Cmd::UsersHost(_) | Cmd::UsersAccount(_) | Cmd::UsersSystem | Cmd::ReadAccounts(_) | Cmd::NewUsers | Cmd::ResetPassword(..) | Cmd::UsersPasswordMode(_) | Cmd::UsersExpire) => self.run_users(cmd, window, cx),
             cmd @ (Cmd::DiskHost(_) | Cmd::AskFullScan(_) | Cmd::DiskScan(..) | Cmd::DiskPath(_) | Cmd::DiskZoom(_) | Cmd::DiskList(_) | Cmd::ToggleDiskFree) => self.run_disk(cmd, cx),

@@ -37,6 +37,8 @@ pub struct FindingView {
     pub severity: String,
     pub code: String,
     pub message: String,
+    /// What the finding is about (a mount, a unit), which a mute made from it names.
+    pub subject: Option<String>,
     pub muted: bool,
 }
 
@@ -773,7 +775,7 @@ impl Fleet {
         let hosts = loaded.inventory.hosts().iter().map(|host| {
             let muted = Self::mutes_of(host);
             let runs = self.store.read_history::<HistoryRecord>(&host.name, RUNS_KEPT).unwrap_or_default().into_iter().map(|record| {
-                let findings: Vec<FindingView> = record.findings.iter().map(|finding| FindingView { severity: finding.severity.as_str().into(), code: finding.code.clone(), message: finding.message.clone(), muted: mutes::mute_for(finding, &muted, now_ms).is_some() }).collect();
+                let findings: Vec<FindingView> = record.findings.iter().map(|finding| FindingView { severity: finding.severity.as_str().into(), code: finding.code.clone(), message: finding.message.clone(), subject: mutes::finding_subject(finding).map(str::to_string), muted: mutes::mute_for(finding, &muted, now_ms).is_some() }).collect();
                 let state = if !record.is_ok() { "unreachable" } else { inspect::worst_severity(record.findings.iter().filter(|finding| mutes::mute_for(finding, &muted, now_ms).is_none())).map_or("ok", Severity::as_str) };
                 let disk_max = record.metrics.disk_pct.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|(mount, pct)| (mount.to_string(), *pct));
                 let disks = record.metrics.disk_pct.iter().map(|(mount, pct)| (mount.to_string(), *pct)).collect();
@@ -917,6 +919,29 @@ impl Fleet {
                 if !spec.groups.iter().any(|group| group == "ssh-config") { spec.groups.push("ssh-config".into()) }
                 state.hosts.retain(|known| known.name != spec.name);
                 state.hosts.push(spec);
+            }
+            Ok(())
+        })
+    }
+
+    /// Mute a finding on one server until unmuted (its code, and its subject when it has one), or
+    /// lift whatever mute covers it. A muted finding is still recorded and given to the model; it
+    /// only stops coloring the server and raising alerts.
+    pub fn set_mute(&self, host: &str, code: &str, subject: Option<&str>, on: bool) -> Result<(), String> {
+        if !self.inventory().has_host(host) { return Err(format!("清单里没有 {host}。")) }
+        self.edit_managed(|state| {
+            let mut list = state.mutes.get(host).map(mutes::validate_mutes).transpose()?.unwrap_or_default();
+            if on {
+                list.retain(|mute| !(mute.code == code && mute.subject.as_deref() == subject));
+                if list.len() >= mutes::MAX_MUTES { return Err(format!("一台服务器最多忽略 {} 项。", mutes::MAX_MUTES)) }
+                list.push(Mute { code: code.to_string(), subject: subject.map(str::to_string), until: None });
+            } else {
+                list.retain(|mute| !(mute.code == code && mute.subject.as_deref().is_none_or(|known| Some(known) == subject)));
+            }
+            if list.is_empty() {
+                state.mutes.remove(host);
+            } else {
+                state.mutes.insert(host.to_string(), serde_json::to_value(&list).map_err(|error| error.to_string())?);
             }
             Ok(())
         })
@@ -1364,6 +1389,30 @@ mod tests {
 
     fn names(fleet: &Fleet) -> Vec<String> {
         fleet.vault.list().unwrap().entries.into_iter().map(|entry| entry.name).collect()
+    }
+
+    #[test]
+    fn a_finding_is_muted_for_its_subject_and_unmuted_again() {
+        use wisp_ops_collect::inspect::{Finding, Severity};
+        use wisp_ops_collect::mutes;
+        let (fleet, root) = fleet("mute");
+        let unit = |name: &str| Finding::new(Severity::Warn, "units-failed", format!("failed systemd units: {name}")).about(name);
+        let mutes_of = |fleet: &Fleet| super::Fleet::mutes_of(fleet.inventory().host("cpu").unwrap());
+        fleet.set_mute("cpu", "units-failed", Some("dnf-makecache.service"), true).unwrap();
+        // Muting twice keeps one mute; the next unit to fail is still heard of.
+        fleet.set_mute("cpu", "units-failed", Some("dnf-makecache.service"), true).unwrap();
+        let muted = mutes_of(&fleet);
+        assert_eq!(muted.len(), 1);
+        assert!(mutes::mute_for(&unit("dnf-makecache.service"), &muted, 0.0).is_some());
+        assert!(mutes::mute_for(&unit("nginx.service"), &muted, 0.0).is_none());
+        fleet.set_mute("cpu", "memory-low", None, true).unwrap();
+        fleet.set_mute("cpu", "units-failed", Some("dnf-makecache.service"), false).unwrap();
+        assert_eq!(mutes_of(&fleet).into_iter().map(|mute| mute.code).collect::<Vec<_>>(), ["memory-low"]);
+        // Lifting a mute on a subject also lifts one that covered the whole code.
+        fleet.set_mute("cpu", "memory-low", Some("x"), false).unwrap();
+        assert!(mutes_of(&fleet).is_empty());
+        assert!(fleet.set_mute("gpu", "memory-low", None, true).is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
